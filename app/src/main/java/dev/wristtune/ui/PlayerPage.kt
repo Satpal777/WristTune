@@ -21,6 +21,12 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
     private val previous = transport.icon(R.drawable.ic_previous, "Previous", Command.PREVIOUS)
     private val play = transport.icon(R.drawable.ic_play, "Play", Command.TOGGLE, true)
     private val next = transport.icon(R.drawable.ic_next, "Next", Command.NEXT)
+    private var toggle = Command.TOGGLE
+    private var lastElapsed = Long.MIN_VALUE
+    private var lastDuration = Long.MIN_VALUE
+    // Two Long minute counts with seconds and a separator fit in 49 characters.
+    private val clockChars = CharArray(49)
+    private val clockText = StringBuilder(clockChars.size)
     private val volumeRow = body.group(horizontal = true)
     private val down = volumeRow.action("−") { service.send(Command.QUIETER) }
     private val volume = volumeRow.label(size = 14, tint = Color.WHITE)
@@ -40,6 +46,7 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
     )
 
     init {
+        play.setOnClickListener { service.send(toggle) }
         down.contentDescription = "Volume down"
         up.contentDescription = "Volume up"
         down.textSize = 21f
@@ -79,14 +86,13 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
             music.index?.takeIf { it < count }?.let { "${it + 1} of $count" } ?: "$count in queue"
         } ?: "Queue unknown"
         fun allowed(command: Command) = service.controls && supported?.contains(command) != false
-        val toggle = when {
+        toggle = when {
             allowed(Command.TOGGLE) -> Command.TOGGLE
             active -> Command.PAUSE
             else -> Command.PLAY
         }
         play.setImageResource(if (active) R.drawable.ic_pause else R.drawable.ic_play)
         play.contentDescription = if (active) "Pause" else "Play"
-        play.setOnClickListener { service.send(toggle) }
         play.enabled(allowed(toggle))
         next.enabled(allowed(Command.NEXT))
         previous.enabled(allowed(Command.PREVIOUS))
@@ -102,19 +108,36 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
             button.visibility = if (supported?.contains(command) == true) VISIBLE else GONE
             button.enabled(allowed(command))
         }
-        tick()
     }
 
-    override fun tick() {
+    // Only the time label and progress bar change between AMS events.
+    fun tick(): Boolean {
         val duration = service.music.duration
-        val elapsed = service.music.playback?.elapsed(SystemClock.elapsedRealtime(), duration)
-        progress.progress = if (elapsed != null && duration != null)
+        val playback = service.music.playback
+        val elapsed = playback?.elapsed(SystemClock.elapsedRealtime(), duration) ?: -1.0
+        progress.progress = if (elapsed >= 0 && duration != null)
             (elapsed / duration * progress.max).toInt() else 0
-        time.text = "${stamp(elapsed)}   /   ${stamp(duration)}"
+        val seconds = elapsed.toLong()
+        val total = duration?.toLong() ?: -1L
+        if (lastElapsed != seconds || lastDuration != total) {
+            lastElapsed = seconds
+            lastDuration = total
+            clockText.setLength(0)
+            stamp(seconds)
+            clockText.append("   /   ")
+            stamp(total)
+            clockText.getChars(0, clockText.length, clockChars, 0)
+            time.setText(clockChars, 0, clockText.length)
+        }
+        return playback?.moving(elapsed, duration) == true
     }
 
-    private fun stamp(value: Double?): String {
-        val seconds = value?.toLong() ?: return "–:––"
-        return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+    private fun stamp(seconds: Long) {
+        if (seconds < 0) clockText.append("–:––")
+        else {
+            clockText.append(seconds / 60).append(':')
+            if (seconds % 60 < 10) clockText.append('0')
+            clockText.append(seconds % 60)
+        }
     }
 }

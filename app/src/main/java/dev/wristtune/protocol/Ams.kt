@@ -19,7 +19,7 @@ object Ams {
     )
 
     fun update(packet: ByteArray): Update? {
-        if (packet.size < 3) return null
+        if (packet.size !in 3..512) return null
         val entity = packet[0].toInt()
         val attribute = packet[1].toInt()
         val fields = subscriptions.getOrNull(entity) ?: return null
@@ -54,12 +54,25 @@ data class Playback(val state: Int, val rate: Double, val seconds: Double, val r
         }
     }
 
+    fun moving(elapsed: Double, duration: Double?): Boolean {
+        if (state == 0 || rate == 0.0) return false
+        return if (rate < 0) elapsed > 0 else duration == null || elapsed < duration
+    }
+
     // The phone supplies a snapshot. Use a monotonic clock, including watch sleep.
     fun elapsed(nowMs: Long, duration: Double?): Double {
         val delta = (nowMs - receivedMs).coerceAtLeast(0) / 1000.0
         val estimate = if (state == 0) seconds else seconds + rate * delta
         return estimate.coerceIn(0.0, duration?.takeIf { it > 0 } ?: Double.MAX_VALUE)
     }
+}
+
+private val displayControls = Regex("[\\p{Cc}\u2028-\u202E\u2066-\u2069]")
+
+fun String.displayText(limit: Int = 180): String {
+    val end = minOf(length, limit)
+    val clipped = if (end > 0 && this[end - 1].isHighSurrogate()) end - 1 else end
+    return take(clipped).replace(displayControls, " ")
 }
 
 private fun String.finiteNumber() = toDoubleOrNull()?.takeIf { it.isFinite() }
@@ -85,7 +98,7 @@ class NowPlaying {
         val complete = value.takeUnless { update.truncated }
         when (update.entity) {
             Ams.PLAYER -> when (update.attribute) {
-                0 -> player = value
+                0 -> player = value.displayText()
                 1 -> playback = complete?.let { Playback.parse(it, nowMs) }
                 2 -> volume = complete?.finiteNumber()?.takeIf { it in 0.0..1.0 }
             }
@@ -99,9 +112,9 @@ class NowPlaying {
                 }
             }
             Ams.TRACK -> when (update.attribute) {
-                0 -> artist = value
-                1 -> album = value
-                2 -> title = value
+                0 -> artist = value.displayText()
+                1 -> album = value.displayText()
+                2 -> title = value.displayText()
                 3 -> duration = complete?.finiteNumber()?.takeIf { it > 0 }
             }
         }

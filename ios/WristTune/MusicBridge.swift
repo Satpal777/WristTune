@@ -7,6 +7,25 @@ struct Request: Decodable {
     let q: String?
     let source: String?
     let song: String?
+
+    static func decode(_ data: Data) throws -> Request {
+        // v1 requests contain only string fields. Reject nesting before JSONDecoder.
+        guard data.count <= 2048, data.first == 0x7B, !data.contains(0),
+              String(data: data, encoding: .utf8) != nil else { throw Frames.Failure.invalid }
+        var quoted = false
+        var escaped = false
+        for byte in data.dropFirst() {
+            if escaped { escaped = false }
+            else if quoted && byte == 0x5C { escaped = true }
+            else if byte == 0x22 { quoted.toggle() }
+            else if !quoted && (byte == 0x7B || byte == 0x5B) { throw Frames.Failure.invalid }
+        }
+        let request = try JSONDecoder().decode(Request.self, from: data)
+        guard UUID(uuidString: request.id) != nil, request.op.utf16.count <= 16,
+              (request.q?.utf16.count ?? 0) <= 100, (request.source?.utf16.count ?? 0) <= 16,
+              (request.song?.utf16.count ?? 0) <= 256 else { throw Frames.Failure.invalid }
+        return request
+    }
 }
 
 struct Item: Encodable {
@@ -51,7 +70,7 @@ final class MusicBridge {
                     Item(id: $0.id, title: $0.title, artist: $0.subtitle ?? "")
                 })
             case "search":
-                guard let term = request.q, (1...100).contains(term.utf16.count) else {
+                guard let term = request.q, !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     return .failure(id, "Enter a song or artist.")
                 }
                 let songs: [Song]

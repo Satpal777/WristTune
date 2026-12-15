@@ -15,6 +15,33 @@ android {
         versionName '1.0'
     }
 
+    signingConfigs {
+        release {
+            def propsFile = rootProject.file(providers.gradleProperty('releaseProps')
+                .getOrElse('/workspace/wristtune-keys/keystore.properties'))
+            // Debug builds don't require access to the release key.
+            if (propsFile.isFile()) {
+                def signing = new Properties()
+                propsFile.withInputStream { signing.load(it) }
+                storeFile = propsFile.toPath().resolveSibling(signing.getProperty('storeFile')).toFile()
+                storePassword = signing.getProperty('storePassword')
+                keyAlias = signing.getProperty('keyAlias')
+                keyPassword = signing.getProperty('keyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            // Platform callbacks and manifest entry points use the SDK/AGP rules.
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

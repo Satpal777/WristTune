@@ -12,6 +12,7 @@ import dev.wristtune.R
 import dev.wristtune.protocol.Command
 import dev.wristtune.protocol.NowPlaying
 import dev.wristtune.ui.MainActivity
+import java.util.concurrent.Executors
 
 /** Bound while the UI is visible. Started in the foreground only while the
  * user wants a connection, including time spent reconnecting in the background. */
@@ -21,17 +22,21 @@ class WatchService : Service() {
     override fun onBind(intent: Intent) = LocalBinder()
 
     internal val handler = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
     private val adapter by lazy { getSystemService(BluetoothManager::class.java)?.adapter }
     private var session: GattSession? = null
     private var mayStartPairing = false
     private var retrySeconds = 2
+    private var readyAt: Long? = null
     private val reconnect = Runnable { connectBonded() }
     private val bondTimeout = Runnable { disconnect("Pairing timed out. Select the device to retry.") }
     private val eventLog = ArrayDeque<String>()
-    val events: List<String> get() = eventLog.toList()
-    val discovery by lazy { Discovery(adapter, handler, ::log) }
-    val client = CompanionClient(handler, ::changed)
+    var logVersion = 0
+        private set
+    val diagnostics get() = eventLog.joinToString("\n\n").ifEmpty { "No events yet" }
+    val discovery by lazy { Discovery(adapter, handler, worker, ::changed, ::log) }
+    val client = CompanionClient(handler, worker, ::changed)
     var observer: (() -> Unit)? = null
     var music = NowPlaying()
         private set
@@ -51,15 +56,16 @@ class WatchService : Service() {
         observer?.invoke()
     }
     internal fun changed() {
-        if (!redrawPending) {
+        if (observer != null && !redrawPending) {
             redrawPending = true
-            handler.post(redraw)
+            handler.postDelayed(redraw, 50)
         }
     }
 
     internal fun log(text: String) {
         if (eventLog.size == 60) eventLog.removeLast()
         val time = DateFormat.format("HH:mm:ss", System.currentTimeMillis())
+        logVersion++
         eventLog.addFirst("$time  $text")
         changed()
     }
@@ -71,10 +77,14 @@ class WatchService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED &&
+                intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_TURNING_OFF) {
+                discovery.stop()
+            }
             if (!active) return
             when (intent.action) {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
-                    BluetoothAdapter.STATE_OFF -> retry("Bluetooth off")
+                    BluetoothAdapter.STATE_OFF -> waitForBluetooth()
                     BluetoothAdapter.STATE_ON -> connectBonded()
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
@@ -108,7 +118,14 @@ class WatchService : Service() {
         val selected = peer?.address ?: address ?: return
         val intent = Intent(this, WatchService::class.java)
             .putExtra("address", selected).putExtra("name", peer?.label ?: name)
-        startForegroundService(intent)
+        discovery.stop()
+        try {
+            startForegroundService(intent)
+        } catch (_: SecurityException) {
+            disconnect("Bluetooth permission required")
+        } catch (_: IllegalStateException) {
+            status("Open WristTune to connect")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -130,7 +147,15 @@ class WatchService : Service() {
                 .putString("name", intent.getStringExtra("name"))
                 .putBoolean("keepConnected", true).apply()
         }
-        foreground()
+        try {
+            foreground()
+        } catch (_: SecurityException) {
+            disconnect("Bluetooth permission required")
+            return START_NOT_STICKY
+        } catch (_: IllegalStateException) {
+            disconnect("Open WristTune to connect")
+            return START_NOT_STICKY
+        }
         discovery.stop()
         clearSession()
         active = true
@@ -148,10 +173,15 @@ class WatchService : Service() {
             .setAction("disconnect"), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, channel.id)
             .setSmallIcon(R.drawable.ic_tune).setContentTitle("WristTune")
-            .setContentText("Maintaining link to ${name ?: "iPhone"}")
+            .setContentText("Maintaining iPhone connection")
             .setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Disconnect", stop).build()).build()
-        startForeground(1, notification)
+        startForeground(1, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+    }
+
+    private fun waitForBluetooth() {
+        clearSession()
+        status("Turn on Bluetooth")
     }
 
     private fun connectBonded() {
@@ -160,7 +190,7 @@ class WatchService : Service() {
         if (!active || session != null) return
         val radio = adapter ?: return disconnect("BLE unavailable")
         try {
-            if (!radio.isEnabled) return retry("Turn on Bluetooth")
+            if (!radio.isEnabled) return waitForBluetooth()
             val phone = radio.getRemoteDevice(address ?: return disconnect())
             // Only a user-initiated connection may open a new pairing prompt.
             val allowPairing = mayStartPairing
@@ -189,18 +219,20 @@ class WatchService : Service() {
             disconnect("Bluetooth permission required")
         } catch (_: IllegalArgumentException) {
             disconnect("Invalid address. Scan again.")
-        } catch (_: IllegalStateException) {
+        } catch (_: RuntimeException) {
             retry("Bluetooth unavailable")
         }
     }
 
     internal fun ready(canControl: Boolean, text: String) {
-        retrySeconds = 2
+        readyAt = SystemClock.elapsedRealtime()
         controls = canControl
         status(text)
     }
 
     internal fun retry(reason: String) {
+        // Rapid setup/disconnect cycles must also back off.
+        readyAt?.let { if (SystemClock.elapsedRealtime() - it >= 60_000) retrySeconds = 2 }
         clearSession()
         if (!active) return
         if (!canUseRadio()) return disconnect("Bluetooth permission required")
@@ -216,6 +248,7 @@ class WatchService : Service() {
     private fun clearSession() {
         handler.removeCallbacks(reconnect)
         handler.removeCallbacks(bondTimeout)
+        readyAt = null
         session?.close()
         session = null
         controls = false
@@ -224,6 +257,7 @@ class WatchService : Service() {
     }
 
     fun disconnect(reason: String = "Disconnected") {
+        discovery.stop()
         prefs.edit().remove("keepConnected").apply()
         active = false
         mayStartPairing = false
@@ -239,9 +273,11 @@ class WatchService : Service() {
     }
 
     override fun onDestroy() {
+        observer = null
         unregisterReceiver(receiver)
         discovery.stop()
         clearSession()
+        worker.shutdown()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

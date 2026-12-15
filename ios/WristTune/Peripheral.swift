@@ -14,7 +14,7 @@ final class Peripheral: NSObject, ObservableObject, CBPeripheralManagerDelegate 
     private var response: CBMutableCharacteristic?
     private var subscriber: CBCentral?
     private var incoming = Frames()
-    private var outgoing: [Data] = []
+    private var outgoing: ArraySlice<Data> = []
     private var job: Task<Void, Never>?
     private let music = MusicBridge()
 
@@ -86,16 +86,17 @@ final class Peripheral: NSObject, ObservableObject, CBPeripheralManagerDelegate 
             subscriber = central
             pending = nil
             status = "Watch connected"
-        } else if approved == nil {
+        } else if approved == nil && pending == nil {
             pending = central.identifier
         }
     }
 
-    func approve() {
-        guard let pending, let central = response?.subscribedCentrals?.first(where: {
-            $0.identifier == pending
+    func approve(_ displayed: UUID) {
+        guard approved == nil, pending == displayed,
+              let central = response?.subscribedCentrals?.first(where: {
+            $0.identifier == displayed
         }) else { return }
-        approved = pending.uuidString
+        approved = displayed.uuidString
         UserDefaults.standard.set(approved, forKey: Self.trustKey)
         subscribed(central)
     }
@@ -129,7 +130,7 @@ final class Peripheral: NSObject, ObservableObject, CBPeripheralManagerDelegate 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         guard let first = requests.first else { return }
         // CoreBluetooth requires one response to the first request for the batch.
-        guard let central = subscriber, requests.allSatisfy({
+        guard let central = subscriber, central.identifier.uuidString == approved, requests.allSatisfy({
             $0.central.identifier == central.identifier && $0.characteristic.uuid == Self.requestID
         }) else {
             peripheral.respond(to: first, withResult: .insufficientAuthorization)
@@ -144,8 +145,7 @@ final class Peripheral: NSObject, ObservableObject, CBPeripheralManagerDelegate 
                 complete = try incoming.accept(packet)
             }
             if let complete {
-                let message = try JSONDecoder().decode(Request.self, from: complete)
-                guard UUID(uuidString: message.id) != nil else { throw Frames.Failure.invalid }
+                let message = try Request.decode(complete)
                 // A new full request supersedes an abandoned response after timeout.
                 job?.cancel()
                 outgoing.removeAll()
@@ -170,7 +170,7 @@ final class Peripheral: NSObject, ObservableObject, CBPeripheralManagerDelegate 
             if data.count > Frames.limit {
                 data = try encoder.encode(Reply.failure(reply.id, "Reply too large. Narrow your search."))
             }
-            outgoing = Frames.encode(data, maxValue: central.maximumUpdateValueLength)
+            outgoing = Frames.encode(data, maxValue: central.maximumUpdateValueLength)[...]
             flush()
         } catch {
             status = error.localizedDescription

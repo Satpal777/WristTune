@@ -34,6 +34,11 @@ private fun elapsed() {
     check(playing.elapsed(9000, 15.0) == 15.0)
     check(playing.copy(state = 0).elapsed(9000, null) == 10.0)
     check(playing.copy(state = 2, rate = -2.0).elapsed(9000, null) == 0.0)
+    check(playing.moving(12.0, null))
+    check(!playing.moving(15.0, 15.0))
+    check(!playing.copy(state = 0).moving(10.0, null))
+    check(!playing.copy(rate = 0.0).moving(10.0, null))
+    check(!playing.copy(state = 2, rate = -2.0).moving(0.0, 15.0))
 }
 
 private fun updates() {
@@ -113,8 +118,25 @@ private fun frames() {
     check(decoder.accept(Frames.encode("{}", 20).single()) == "{}")
 }
 
+private fun inputLimits() {
+    check(Ams.update(ByteArray(513)) == null)
+    check("a".repeat(179).plus("🎧").displayText() == "a".repeat(179))
+    check("A\nB\u202EC".displayText() == "A B C")
+    val decoder = Frames.Decoder()
+    check(runCatching { decoder.accept(ByteArray(513)) }.isFailure)
+    val full = "a".repeat(Frames.MAX)
+    val packets = Frames.encode(full, 512)
+    check(packets.mapNotNull(decoder::accept) == listOf(full))
+    packets.last()[1] = 0
+    packets.forEach { check(decoder.accept(it) == null) }
+    val overflow = byteArrayOf(packets.size.toByte(), -128, 65)
+    check(runCatching { decoder.accept(overflow) }.isFailure)
+    check(runCatching { decoder.accept(overflow) }.isFailure)
+    check(decoder.accept(Frames.encode("{}", 20).single()) == "{}")
+}
+
 fun main() {
-    listOf(::amsWireFormat, ::playback, ::elapsed, ::updates, ::snapshots, ::commands, ::frames).forEach {
+    listOf(::amsWireFormat, ::playback, ::elapsed, ::updates, ::snapshots, ::commands, ::frames, ::inputLimits).forEach {
         it()
         println("PASS ${it.name}")
     }

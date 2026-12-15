@@ -43,7 +43,7 @@ struct CompanionView: View {
                     Label(link.status, systemImage: "applewatch")
                     if let pending = link.pending {
                         Text("A device subscribed (\(pending.uuidString.prefix(8))). Only approve if you just connected your watch.")
-                        Button("Approve watch") { link.approve() }
+                        Button("Approve watch") { link.approve(pending) }
                     } else if link.approved != nil {
                         Button("Forget watch", role: .destructive) { link.forget() }
                     } else {

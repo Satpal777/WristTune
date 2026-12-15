@@ -7,6 +7,7 @@ import android.bluetooth.*
 import android.bluetooth.BluetoothGattCharacteristic as Characteristic
 import android.os.SystemClock
 import dev.wristtune.protocol.*
+import dev.wristtune.ble.GattQueue.Kind
 import java.util.UUID
 
 /** One callback instance per connection. Android delivers it on the same
@@ -16,7 +17,7 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
     private var link: BluetoothGatt? = null
     private lateinit var ops: GattQueue
     private var maxValue = 20 // Default ATT MTU 23 less opcode and handle.
-    private var negotiating = false
+    private var connected = false
     private var remote: Characteristic? = null
     private var attribute: Characteristic? = null
     private val latest = mutableMapOf<Pair<Int, Int>, Update>()
@@ -42,10 +43,10 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
         ops.close()
         try {
             old.disconnect()
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {
             // The user may have revoked Nearby Devices during a connection.
         } finally {
-            try { old.close() } catch (_: SecurityException) { }
+            try { old.close() } catch (_: RuntimeException) { }
         }
     }
 
@@ -53,32 +54,39 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
         if (link != null) owner.retry(reason)
     }
 
-    override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+    private inline fun callback(gatt: BluetoothGatt, action: () -> Unit) {
         if (gatt !== link) return
+        try {
+            action()
+        } catch (_: Exception) {
+            lost("Invalid Bluetooth response")
+        }
+    }
+
+    override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = callback(gatt) {
         if (status != 0 || newState == BluetoothProfile.STATE_DISCONNECTED) {
             lost("Disconnected ($status)")
-        } else if (newState == BluetoothProfile.STATE_CONNECTED) {
+        } else if (newState == BluetoothProfile.STATE_CONNECTED && !connected) {
+            connected = true
             owner.handler.removeCallbacks(connectTimeout)
             owner.status("Discovering services…")
-            negotiating = true
-            ops.add("MTU", { gatt.requestMtu(247) }) { _, _ -> negotiating = false }
-            ops.add("Discover", gatt::discoverServices) { ok, _ ->
+            ops.add(Kind.MTU, null, "MTU", { gatt.requestMtu(247) }) { _, _ -> }
+            ops.add(Kind.DISCOVER, null, "Discover", gatt::discoverServices) { ok, _ ->
                 if (ok) configure(gatt) else lost("Discovery failed")
             }
         }
     }
 
-    override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-        if (gatt !== link) return
+    override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = callback(gatt) {
         if (status == 0) {
             maxValue = (mtu - 3).coerceIn(20, 512)
             owner.log("MTU $mtu")
         }
-        if (negotiating) ops.complete(status)
+        ops.complete(Kind.MTU, null, status)
     }
 
-    override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-        if (gatt === link) ops.complete(status)
+    override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = callback(gatt) {
+        ops.complete(Kind.DISCOVER, null, status)
     }
 
     override fun onServiceChanged(gatt: BluetoothGatt) {
@@ -123,11 +131,11 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
             ops.subscribe(response, "Companion") { ok ->
                 if (ok) {
                     owner.log("Companion subscribed")
-                    owner.client.attach { json, failed ->
+                    owner.client.attach { json, current, failed ->
                         val frames = Frames.encode(json, maxValue).iterator()
                         fun writeNext() {
-                            if (!frames.hasNext()) return
-                            ops.write(request, frames.next(), "Companion request") { ok ->
+                            if (!current() || !frames.hasNext()) return
+                            ops.write(request, frames.next(), "Companion request", current) { ok ->
                                 if (ok) writeNext() else failed()
                             }
                         }
@@ -176,29 +184,34 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
         }
     }
 
-    override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-        if (gatt === link) ops.complete(status)
+    override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) =
+        callback(gatt) { ops.complete(Kind.SUBSCRIBE, descriptor, status) }
+
+    override fun onCharacteristicWrite(gatt: BluetoothGatt, c: Characteristic, status: Int) =
+        callback(gatt) { ops.complete(Kind.WRITE, c, status) }
+
+    // The pre-33 callback exposes a mutable characteristic. Bound its snapshot too.
+    private fun Characteristic.snapshot(): ByteArray {
+        val bytes = value ?: return byteArrayOf()
+        return if (bytes.size <= 512) bytes.copyOf() else bytes
     }
 
-    override fun onCharacteristicWrite(gatt: BluetoothGatt, c: Characteristic, status: Int) {
-        if (gatt === link) ops.complete(status)
-    }
-
-    // API 33 supplies the event bytes directly. Snapshot the mutable characteristic
-    // on API 30–32 before passing it to the same handlers.
-    override fun onCharacteristicRead(gatt: BluetoothGatt, c: Characteristic, value: ByteArray, status: Int) {
-        if (gatt === link) ops.complete(status, value)
-    }
+    override fun onCharacteristicRead(gatt: BluetoothGatt, c: Characteristic, value: ByteArray, status: Int) =
+        callback(gatt) {
+            if (value.size <= 512) ops.complete(Kind.READ, c, status, value)
+            else ops.complete(Kind.READ, c, BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH)
+        }
 
     override fun onCharacteristicRead(gatt: BluetoothGatt, c: Characteristic, status: Int) =
-        onCharacteristicRead(gatt, c, c.value?.copyOf() ?: byteArrayOf(), status)
+        onCharacteristicRead(gatt, c, c.snapshot(), status)
 
-    override fun onCharacteristicChanged(gatt: BluetoothGatt, c: Characteristic, value: ByteArray) {
-        if (gatt === link) notification(c, value)
-    }
+    override fun onCharacteristicChanged(gatt: BluetoothGatt, c: Characteristic, value: ByteArray) =
+        callback(gatt) {
+            if (value.size <= 512) notification(c, value)
+        }
 
     override fun onCharacteristicChanged(gatt: BluetoothGatt, c: Characteristic) =
-        onCharacteristicChanged(gatt, c, c.value?.copyOf() ?: byteArrayOf())
+        onCharacteristicChanged(gatt, c, c.snapshot())
 
     private companion object {
         val GATT: UUID = UUID.fromString("00001801-0000-1000-8000-00805f9b34fb")

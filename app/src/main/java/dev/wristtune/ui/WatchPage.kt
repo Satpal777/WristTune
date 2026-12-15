@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.*
 import android.widget.*
 import dev.wristtune.ble.WatchService
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 enum class Screen { PLAYER, QUEUE, SEARCH, SETTINGS }
@@ -35,14 +36,15 @@ abstract class WatchPage(val host: MainActivity, val service: WatchService) : Sc
         addView(body, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        val inset = (w * if (resources.configuration.isScreenRound) 0.16 else 0.07).toInt()
+    // Size the child before its first measure, including after permission dialogs.
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val inset = ceil(width * if (resources.configuration.isScreenRound) 0.16 else 0.07).toInt()
         body.setPadding(inset, inset, inset, inset)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     abstract fun refresh()
-    open fun tick() {}
 
     protected fun LinearLayout.label(value: String = "", size: Int = 14, tint: Int = muted,
                                      bold: Boolean = false): TextView = TextView(host).also {

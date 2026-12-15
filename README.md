@@ -2,7 +2,7 @@
 
 WristTune is a Wear OS remote for the active media player on an iPhone. The watch connects directly over Bluetooth Low Energy (BLE). Audio stays on the phone and its selected output. Basic controls use Apple's built-in Apple Media Service (AMS). The optional SwiftUI app adds Apple Music search and its own playback queue.
 
-**Hardware status** — The Android debug APK and JVM protocol checks can be built here. Bonding, AMS availability, layout and rotary input on a physical watch, background survival, and the iPhone target still need hardware testing. This project does not provide Galaxy Wearable setup for iOS. [Samsung requires a compatible Android phone to set up a Watch4](https://www.samsung.com/us/support/answer/ANS10003455/). Start with an already provisioned watch. The BLE accessory connection below is separate from that setup.
+**Hardware status** — The Android debug and signed release APKs and JVM protocol checks can be built here. Bonding, AMS availability, layout and rotary input on a physical watch, background survival, and the iPhone target still need hardware testing. This project does not provide Galaxy Wearable setup for iOS. [Samsung requires a compatible Android phone to set up a Watch4](https://www.samsung.com/us/support/answer/ANS10003455/). Start with an already provisioned watch. The BLE accessory connection below is separate from that setup.
 
 ## Capabilities and limits
 
@@ -31,11 +31,29 @@ export PATH="$ANDROID_HOME/platform-tools:$PATH"
 ./gradlew testDebugUnitTest --offline
 ```
 
-The APK is `app/build/outputs/apk/debug/app-debug.apk`. The second command runs `checkDebugUnitTestProtocols`, a plain JVM main from [src/test](app/src/test/java/dev/wristtune/ProtocolChecks.kt). Look for seven PASS lines and BUILD SUCCESSFUL. An assertion failure exits nonzero. The Android JUnit discovery step itself says NO-SOURCE because these checks use no JUnit runner.
+The APK is `app/build/outputs/apk/debug/app-debug.apk`. The second command runs `checkDebugUnitTestProtocols`, a plain JVM main from [src/test](app/src/test/java/dev/wristtune/ProtocolChecks.kt). Look for eight PASS lines and BUILD SUCCESSFUL. An assertion failure exits nonzero. The Android JUnit discovery step itself says NO-SOURCE because these checks use no JUnit runner.
 
 Offline builds need a locally available wrapper distribution and cached plugins, compiler and Android tools. The wrapper can download Gradle before processing `--offline` on a new machine. Populate those caches first if working elsewhere. Set `sdk.dir` in an untracked `local.properties` or use `ANDROID_HOME`. The offline configuration uses Gradle's bundled Kotlin 2.0.21 jars and compiler annotations to fill gaps in the prepared cache. ABI snapshotting is disabled because its optional compiler implementation is absent. Compiler tools stay out of the APK.
 
-Gradle needs writable cache and Android user directories. This development sandbox also disallows even loopback sockets. Validation here used a writable temporary copy of the caches, the preinstalled Gradle distribution, and a temporary in-process Gradle launcher adjustment to avoid daemon and file-lock notification sockets. These sandbox accommodations are outside the repo. Ordinary workstations can use the unmodified wrapper directly.
+Gradle needs writable cache and Android user directories. This development sandbox also disallows even loopback sockets. Validation here used a writable temporary copy of the caches, the preinstalled Gradle distribution, and a temporary in-process Gradle launcher adjustment to avoid daemon and file-lock notification sockets. The sandbox also lacks cached `lint-gradle:31.7.3`. A temporary Gradle init script runs the installed Android SDK lint CLI in offline fatal-only mode against the generated release lint model instead. These accommodations are outside the repo. On a normal workstation, cache the matching Gradle lint plugin along with the build tools before building offline.
+
+### Signed release
+
+Keep the signing properties and keystore outside the checkout. Gradle reads `/workspace/wristtune-keys/keystore.properties` by default. To use another location, pass `-PreleaseProps=/absolute/path/to/keystore.properties`. The file must define `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. A relative `storeFile` resolves beside that file. Keep credentials out of command arguments and logs. The debug build needs no release key.
+
+```sh
+./gradlew clean assembleRelease assembleDebug testDebugUnitTest --offline
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+```
+
+The signed APK is `app/build/outputs/apk/release/app-release.apk`. Release disables debugging, runs R8 optimization and shrinks resources. Retain `app/build/outputs/mapping/release/mapping.txt` privately with each release for decoding crash traces. Updates require the same signing key. A debug installation signed with a different key must be uninstalled first, which clears app-local settings.
+
+## Performance & security
+
+- A manual, balanced BLE scan lasts up to 10 seconds on the visible Connection screen. Only connectable devices appear. Filtering by service UUID would hide iPhones that omit AMS or Companion from their advertisements. Bluetooth off suspends reconnect attempts until the adapter turns on.
+- Now Playing estimates progress locally once per second only during visible, moving playback. The UI batches changes, reuses device rows and stops refreshing on pause or display sleep. The watch holds no wake locks. The user-requested foreground connection can continue while the screen is off.
+- Only the launcher activity is exported. The service is private and notification actions use immutable intents. The watch has no Internet permission, disables backups and excludes phone preferences from device transfer. API 30 uses location for discovery only. Newer systems use Nearby devices with `neverForLocation`.
+- Diagnostics stay in memory and omit addresses, device names and song data. Android parses bounded Companion replies on a worker with a fixed schema. The iPhone requires encrypted characteristics and explicit approval of one subscribed watch. Confirm pairing on both devices and approve only your own watch. Battery life and radio behavior still need measurements on hardware.
 
 ## Install on a Galaxy Watch4 over Wi-Fi
 
@@ -57,7 +75,7 @@ With only the watch connected, `adb install -r app/build/outputs/apk/debug/app-d
 
 1. Enable Bluetooth on both devices. Unlock the iPhone, keep **Settings → Bluetooth** open and start media playback. If using Companion, grant it Bluetooth and Apple Music access and keep it in the foreground for discovery.
 2. Open WristTune on the watch. In **Connection**, choose **Grant access**. Android 12+ asks for Nearby devices (scan and connect). Android 11 (API 30) requires fine location and may need the Location switch on. Android 13+ also offers notification permission for the foreground service. If previously denied, use app settings.
-3. Select a bonded phone or tap **Scan nearby** for a 15-second scan. The list includes connectable BLE advertisers. A device with the custom service gets a Companion label. Select only your phone and confirm matching pairing prompts on both devices. The watch connects directly to a bonded phone, waits for an in-progress bond, or starts pairing for a new selection. The API 35 SDK exposes only `createBond()`. [Android 11 uses automatic transport selection for bonding](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android11-release/core/java/android/bluetooth/BluetoothDevice.java#1156). WristTune explicitly requests `TRANSPORT_LE` for the GATT connection.
+3. Select a bonded phone or tap **Scan nearby** for a 10-second scan. The list includes connectable BLE advertisers. A device with the custom service gets a Companion label. Select only your phone and confirm matching pairing prompts on both devices. The watch connects directly to a bonded phone, waits for an in-progress bond, or starts pairing for a new selection. The API 35 SDK exposes only `createBond()`. [Android 11 uses automatic transport selection for bonding](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android11-release/core/java/android/bluetooth/BluetoothDevice.java#1156). WristTune explicitly requests `TRANSPORT_LE` for the GATT connection.
 4. Wait for **AMS connected**, then tap **Now Playing**. If using Companion, approve the subscribing watch on the phone before searching. Only approve a request immediately after initiating the connection. A BLE name or address alone cannot prove identity.
 5. On the iPhone, check **Settings → Bluetooth → ⓘ** next to the watch if listed. **Share System Notifications**, when present, is for Apple Notification Center Service (ANCS). WristTune does not read notifications and requires no ANCS subscription. This switch does not guarantee access to AMS.
 6. Swipe vertically for volume, album, queue position, modes, conditional actions and navigation. On Now Playing, a supported rotating bezel or crown changes volume. **Up Next** shows a view-only snapshot of the companion queue. Queue entry IDs cannot start playback. To play a song, open **Search** and enter a term using the watch keyboard. Choose **Catalog** or **My Library**, then **Play** or **Play next**. **Refresh** reloads a queue snapshot. Back returns to Now Playing.
@@ -77,7 +95,7 @@ With only the watch connected, `adb install -r app/build/outputs/apk/debug/app-d
 ```text
 Wear OS (central, GATT client)                      iPhone (peripheral, GATT server)
  MainActivity + scrollable platform Views
-    | bind / observe           | 1 s foreground ticker
+    | bind / observe           | 1 s while playing and visible
  WatchService ---------------- NowPlaying snapshot
     | discovery, bond, selected address, retry timer
  GattSession + GattQueue   <------ BLE ------>   iOS AMS <--> active media app
@@ -91,9 +109,9 @@ Wear OS (central, GATT client)                      iPhone (peripheral, GATT ser
 ```
 
 - [UI](app/src/main/java/dev/wristtune/ui) uses an inset vertical layout on round screens. The activity binds while visible. A Handler advances the progress display without polling the phone.
-- [BLE](app/src/main/java/dev/wristtune/ble) keeps the session in a started foreground service of type `connectedDevice`. A broadcast receiver follows bond and adapter state. A dropped connection closes the old GATT object and retries after 2, 4, 8, 16, 32 and then 60 seconds, resetting on setup success. Each new connection discovers services and enables the CCCDs and AMS subscriptions again. Pairing cancellation stops attempts.
+- [BLE](app/src/main/java/dev/wristtune/ble) keeps the session in a started foreground service of type `connectedDevice`. A broadcast receiver follows bond and adapter state. A dropped connection closes the old GATT object and retries after 2, 4, 8, 16, 32 and then 60 seconds, resetting after a minute of stable connection. Each new connection discovers services and enables the CCCDs and AMS subscriptions again. Pairing cancellation stops attempts.
 - Android may recreate a running foreground service after process death (`START_STICKY`). A restart with no intent requires a saved request to stay connected, a valid phone address and radio permissions. It can resume an existing bond or wait for pairing in progress. Only an explicit connection request can initiate pairing. Disconnect, Forget and terminal errors clear the restart request.
-- GATT is Bluetooth's service/characteristic model. Think of a characteristic as an addressable value with read, write or push semantics. The watch discovers services, enables local notification routing and writes each remote Client Characteristic Configuration Descriptor (CCCD). It repeats setup on reconnect and watches for service changes. The same main Handler serializes UI and callbacks. Each operation starts only after the previous callback. A 15-second operation timeout discards the session to avoid treating a late reply as a new one.
+- GATT is Bluetooth's service/characteristic model. Think of a characteristic as an addressable value with read, write or push semantics. The watch discovers services, enables local notification routing and writes each remote Client Characteristic Configuration Descriptor (CCCD). It repeats setup on reconnect and watches for service changes. The same main Handler serializes UI state and GATT callbacks. The queue checks session, operation type and target before advancing. A connection attempt times out after 35 seconds. A 15-second operation timeout discards the session to avoid treating a late reply as a new one.
 - [Protocol](app/src/main/java/dev/wristtune/protocol) contains Android-independent parsers and framing. The watch stores the selected phone's name and address in private preferences. The phone stores one approved central identifier. Search handles, fragments, music metadata and diagnostics are in memory. No watch network permission, analytics SDK or developer token exchange is needed.
 
 ## Apple Media Service wire format
@@ -145,7 +163,7 @@ Companion publishes a second primary service on the same iPhone. Both characteri
 
 ### Framing
 
-1. Encode a single JSON object in UTF-8, no BOM, newline delimiter or compression. Limit the encoded object to 1–16,384 bytes. Only one request is outstanding. Both directions use the same framing.
+1. Encode a single JSON object in UTF-8, no BOM, newline delimiter or compression. The frame decoder accepts 1–16,384 bytes. Companion accepts flat requests up to 2,048 bytes. Replies use at most three nested containers (object, array, item). Only one request is outstanding. Both directions use the same framing.
 2. Each characteristic value starts with a **two-byte little-endian** unsigned header. Bits 0–14 are a zero-based fragment sequence. Bit 15 is set only on the last fragment. The rest is at least one payload byte. No length prefix, checksum or padding. A one-fragment message begins with hex `00 80`. A three-fragment message uses `00 00`, `01 00`, `02 80` in order.
 3. Use a maximum value length of `min(512, ATT_MTU - 3)` on the watch and `min(512, central.maximumUpdateValueLength)` on iOS. Subtract two more bytes for the header. Default ATT MTU 23 carries 18 JSON bytes per fragment. Watch requests MTU 247 and uses the actual negotiation result. Split bytes, never characters. A JSON empty object is hex `00 80 7B 7D` (framing example only).
 4. Sequence zero discards any unfinished message. Require consecutive sequence numbers, discard invalid or oversized input, and reset on disconnect. Decode UTF-8 only after the final fragment. Invalid requests can fail at ATT level. For notifications, iOS retains an unsent fragment when CoreBluetooth reports backpressure and resumes from it when ready.
@@ -163,7 +181,7 @@ Fields are case-sensitive. Every request has string `id` and `op`. Search requir
 {"id":"00000000-0000-4000-8000-000000000005","op":"next","song":"483A794A-034B-4457-B10E-3104B0F971F7"}
 ```
 
-Each line above and below is a separate message. Replies echo `id` and contain a boolean `ok`. A successful queue or search contains an ordered `items` array, possibly empty, of string `id`, `title`, and `artist`. A successful action needs no additional fields. Failure contains a human-readable `error`.
+Each line above and below is a separate message. Replies echo `id` and contain a boolean `ok`. A successful queue or search contains an ordered `items` array, possibly empty, of string `id`, `title`, and `artist`. The watch accepts at most 20 items per reply, IDs up to 256 UTF-16 units, and displays up to 180 units per title, artist or error. A successful action needs no additional fields. Failure contains a human-readable `error`.
 
 ```json
 {"id":"00000000-0000-4000-8000-000000000001","ok":true,"items":[]}
