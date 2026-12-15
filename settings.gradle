@@ -1,0 +1,26 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        // Use Gradle 8.13 bundled Kotlin jars when building from a partial offline cache.
+        if (gradle.startParameter.offline) {
+            exclusiveContent {
+                forRepository { flatDir { dirs "${gradle.gradleHomeDir}/lib" } }
+                filter {
+                    ["kotlin-stdlib", "kotlin-reflect", "kotlin-script-runtime", "kotlin-scripting-compiler-embeddable"].each {
+                        includeVersion "org.jetbrains.kotlin", it, "2.0.21"
+                    }
+                }
+            }
+        }
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'WristTune'
+include ':app'

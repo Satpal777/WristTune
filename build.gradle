@@ -1,0 +1,18 @@
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+    id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
+}
+
+// The offline cache has compiler metadata but lacks its old reflection jar.
+// Supply matching compiler tools from Gradle 8.13. These stay off the APK classpath.
+if (gradle.startParameter.offline) {
+    project(':app') {
+        configurations.matching { it.name == 'kotlinCompilerClasspath' }.configureEach {
+            resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-reflect:2.0.21'
+            withDependencies {
+                def annotations = project.files("${gradle.gradleHomeDir}/lib/annotations-24.0.1.jar")
+                it.add(project.dependencies.create(annotations))
+            }
+        }
+    }
+}
