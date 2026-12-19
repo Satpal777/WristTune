@@ -8,6 +8,7 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.os.*
+import android.text.format.DateFormat
 import android.view.*
 import android.view.inputmethod.InputMethodManager
 import dev.wristtune.ble.*
@@ -16,6 +17,7 @@ import dev.wristtune.protocol.Command
 class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListener {
     private var service: WatchService? = null
     private var page: WatchPage? = null
+    private var callFace: IncomingCallFace? = null
     private var screen: Screen? = null
     private val handler = Handler(Looper.getMainLooper())
     private var lastTurn = 0L
@@ -27,22 +29,52 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
     private val ticker = Runnable { updateProgress() }
 
     private fun refreshPage() {
+        val link = service ?: return
+        val call = link.incomingCall
+        if (call != null) {
+            if (callFace?.matches(call) != true) {
+                hideKeyboard()
+                link.discovery.stop()
+                handler.removeCallbacks(ticker)
+                val face = IncomingCallFace(this, call) { link.respond(call, it) }
+                callFace = face
+                setContentView(face)
+                updateClock()
+            }
+            callFace?.refresh()
+            return
+        }
+        if (callFace != null) {
+            restorePage()
+            updateClock()
+        }
         page?.refresh()
         updateProgress()
     }
 
+    private fun restorePage() {
+        if (callFace == null) return
+        callFace = null
+        page?.let { setContentView(it) }
+    }
+
     fun updateClock() {
         handler.removeCallbacks(minuteTick)
-        val player = page as? PlayerPage ?: return
-        if (service?.observer !== refresh || !player.clockVisible) return
+        if (service?.observer !== refresh) return
         val now = System.currentTimeMillis()
-        player.showClock(now)
+        val face = callFace
+        if (face != null) face.clock.text = DateFormat.format("HH:mm", now)
+        else {
+            val player = page as? PlayerPage ?: return
+            if (!player.clockVisible) return
+            player.showClock(now)
+        }
         handler.postDelayed(minuteTick, 60_000L - now % 60_000L)
     }
 
     fun updateProgress() {
         handler.removeCallbacks(ticker)
-        if (service?.observer === refresh && (page as? PlayerPage)?.tick() == true) {
+        if (callFace == null && service?.observer === refresh && (page as? PlayerPage)?.tick() == true) {
             handler.postDelayed(ticker, 1000)
         }
     }
@@ -85,6 +117,7 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
     private fun suspendUi() {
         handler.removeCallbacks(minuteTick)
         handler.removeCallbacks(ticker)
+        restorePage()
         val link = service ?: return
         if (link.observer === refresh) {
             link.observer = null
@@ -111,12 +144,14 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
     }
 
     fun toggleScan() {
+        if (callFace != null) return
         val link = service ?: return
         if (link.discovery.scanning) link.discovery.stop()
         else if (link.observer === refresh && screen == Screen.SETTINGS) link.discovery.scan()
     }
 
     fun show(target: Screen) {
+        if (callFace != null) return
         val link = service ?: return
         hideKeyboard()
         if (target != Screen.SETTINGS) link.discovery.stop()
@@ -159,6 +194,7 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
 
     // A focused ScrollView may consume rotary events before Activity sees them.
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (callFace != null && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) return true
         if (screen?.hasFace == true && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
             && event.action == MotionEvent.ACTION_SCROLL) return onGenericMotionEvent(event)
         return super.dispatchGenericMotionEvent(event)
@@ -180,7 +216,9 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
     }
 
     override fun onBackPressed() {
-        if (screen == Screen.PLAYER || screen == null) super.onBackPressed()
+        val face = callFace
+        if (face != null) service?.respond(face.call, null)
+        else if (screen == Screen.PLAYER || screen == null) super.onBackPressed()
         else show(Screen.PLAYER)
     }
 }

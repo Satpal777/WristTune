@@ -8,7 +8,8 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 
 enum class Icon {
-    PLAY, PAUSE, PREVIOUS, NEXT, MINUS, PLUS, VOLUME, SHUFFLE, REPEAT, LIST, SEARCH, BLUETOOTH
+    PLAY, PAUSE, PREVIOUS, NEXT, MINUS, PLUS, VOLUME, SHUFFLE, REPEAT, LIST, SEARCH, BLUETOOTH,
+    PHONE, HANG_UP, DISMISS
 }
 
 /** Paths use a 24-unit grid. Build once so drawing a button only scales its path. */
@@ -23,6 +24,44 @@ class Glyph(icon: Icon, private val size: Int, tint: Int) : Drawable() {
 
     private val path = Path().apply {
         when (icon) {
+            Icon.PHONE -> {
+                ink.style = Paint.Style.FILL
+                moveTo(3f, 4f)
+                quadTo(6f, 1f, 7.3f, 3f)
+                lineTo(9.4f, 6.6f)
+                quadTo(10f, 7.6f, 9f, 8.6f)
+                lineTo(7.6f, 10f)
+                quadTo(10f, 14f, 14f, 16.4f)
+                lineTo(15.4f, 15f)
+                quadTo(16.4f, 14f, 17.4f, 14.6f)
+                lineTo(21f, 16.7f)
+                quadTo(23f, 18f, 20f, 21f)
+                cubicTo(16f, 25f, -1f, 8f, 3f, 4f)
+                close()
+            }
+            Icon.HANG_UP -> {
+                ink.style = Paint.Style.FILL
+                moveTo(1f, 12f)
+                cubicTo(4f, 6f, 20f, 6f, 23f, 12f)
+                quadTo(23.5f, 13f, 22f, 15.5f)
+                quadTo(21.5f, 16.5f, 20f, 16f)
+                lineTo(17f, 15f)
+                quadTo(16f, 14.7f, 16f, 13.5f)
+                lineTo(16f, 12f)
+                quadTo(12f, 10.6f, 8f, 12f)
+                lineTo(8f, 13.5f)
+                quadTo(8f, 14.7f, 7f, 15f)
+                lineTo(4f, 16f)
+                quadTo(2.5f, 16.5f, 2f, 15.5f)
+                quadTo(0.5f, 13f, 1f, 12f)
+                close()
+            }
+            Icon.DISMISS -> {
+                moveTo(6f, 6f)
+                lineTo(18f, 18f)
+                moveTo(6f, 18f)
+                lineTo(18f, 6f)
+            }
             Icon.PLAY -> {
                 ink.style = Paint.Style.FILL_AND_STROKE
                 moveTo(7f, 4.5f)

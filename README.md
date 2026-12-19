@@ -1,15 +1,16 @@
 # WristTune
 
-WristTune is a Wear OS remote for the active media player on an iPhone. The watch app is **Bluetooth-only**. It connects directly over Bluetooth Low Energy (BLE) and has no Internet permission or network client. Audio stays on the phone and its selected output. Basic controls use Apple's built-in Apple Media Service (AMS). The optional SwiftUI app adds Apple Music search and its own playback queue.
+WristTune is a Wear OS remote for iPhone music and incoming calls. The watch app is **Bluetooth-only**. It connects directly over Bluetooth Low Energy (BLE) and has no Internet permission or network client. Audio stays on the phone and its selected output. Music controls use Apple Media Service (AMS) and incoming calls use Apple Notification Center Service (ANCS). The optional SwiftUI app adds Apple Music search and its own playback queue.
 
 AMS does not send cover art. The red-and-white racing curb on Now Playing is a procedural Canvas graphic drawn on the watch. WristTune bundles no raster images or fonts and never looks up artwork online. Catalog searches go over BLE to the optional iPhone companion, which handles Apple Music access.
 
-**Hardware status** — Bonding, AMS availability, layout and rotary input on a physical watch, background survival, and the iPhone target still need hardware testing. This project does not provide Galaxy Wearable setup for iOS. [Samsung requires a compatible Android phone to set up a Watch4](https://www.samsung.com/us/support/answer/ANS10003455/). Start with an already provisioned watch. The BLE accessory connection below is separate from that setup.
+**Hardware status** — Bonding, AMS availability, call controls and vibration, layout and rotary input on a physical watch, background survival, and the iPhone target still need hardware testing. This project does not provide Galaxy Wearable setup for iOS. [Samsung requires a compatible Android phone to set up a Watch4](https://www.samsung.com/us/support/answer/ANS10003455/). Start with an already provisioned watch. The BLE accessory connection below is separate from that setup.
 
 ## Capabilities and limits
 
 | Feature | Without an iPhone app | With WristTune Companion | Platform limit |
 | --- | --- | --- | --- |
+| Incoming caller, Answer and Decline | ANCS | Same | Requires notification sharing. iOS determines which actions are available |
 | Current player, title, artist, album, time and volume | AMS | Same | The active app chooses what it reports |
 | Previous, play/pause, next, volume, shuffle, repeat | AMS when supported | Same | iOS forwards commands to the active player |
 | Skip, like, dislike | Shown only when announced | Same | AMS skip has no seconds argument. The ±15s labels are nominal and the player chooses the jump |
@@ -33,7 +34,7 @@ export PATH="$ANDROID_HOME/platform-tools:$PATH"
 ./gradlew testDebugUnitTest --offline
 ```
 
-The APK is `app/build/outputs/apk/debug/app-debug.apk`. The second command runs `checkDebugUnitTestProtocols`, a plain JVM main from [src/test](app/src/test/java/dev/wristtune/ProtocolChecks.kt). Look for eight PASS lines and BUILD SUCCESSFUL. An assertion failure exits nonzero. The Android JUnit discovery step itself says NO-SOURCE because these checks use no JUnit runner.
+The APK is `app/build/outputs/apk/debug/app-debug.apk`. The second command runs `checkDebugUnitTestProtocols`, a plain JVM main from [src/test](app/src/test/java/dev/wristtune/ProtocolChecks.kt). Look for eleven PASS lines and BUILD SUCCESSFUL. An assertion failure exits nonzero. The Android JUnit discovery step itself says NO-SOURCE because these checks use no JUnit runner.
 
 Offline builds need a locally available wrapper distribution and cached plugins, compiler and Android tools. The wrapper can download Gradle before processing `--offline` on a new machine. Populate those caches first if working elsewhere. Set `sdk.dir` in an untracked `local.properties` or use `ANDROID_HOME`. The offline configuration uses Gradle's bundled Kotlin 2.0.21 jars and compiler annotations to fill gaps in the prepared cache. ABI snapshotting is disabled because its optional compiler implementation is absent. Compiler tools stay out of the APK.
 
@@ -79,8 +80,16 @@ With only the watch connected, `adb install -r app/build/outputs/apk/debug/app-d
 2. Open WristTune on the watch. In **Connection**, choose **Grant access**. Android 12+ asks for Nearby devices (scan and connect). Android 11 (API 30) requires fine location and may need the Location switch on. Android 13+ also offers notification permission for the foreground service. If previously denied, use app settings.
 3. Select a bonded phone or tap **Scan nearby** for a 10-second scan. The list includes connectable BLE advertisers. A device with the custom service gets a Companion label. Select only your phone and confirm matching pairing prompts on both devices. The watch connects directly to a bonded phone, waits for an in-progress bond, or starts pairing for a new selection. The API 35 SDK exposes only `createBond()`. [Android 11 uses automatic transport selection for bonding](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android11-release/core/java/android/bluetooth/BluetoothDevice.java#1156). WristTune explicitly requests `TRANSPORT_LE` for the GATT connection.
 4. Wait for **AMS connected**, then tap **Now Playing**. If using Companion, approve the subscribing watch on the phone before searching. Only approve a request immediately after initiating the connection. A BLE name or address alone cannot prove identity.
-5. On the iPhone, check **Settings → Bluetooth → ⓘ** next to the watch if listed. **Share System Notifications**, when present, is for Apple Notification Center Service (ANCS). WristTune does not read notifications and requires no ANCS subscription. This switch does not guarantee access to AMS.
+5. For incoming calls, allow notification sharing with the bonded watch. On the iPhone, check **Settings → Bluetooth → ⓘ** next to the watch and enable **Share System Notifications** if offered. Reconnect WristTune after changing access. AMS works independently of notification sharing.
 6. Swipe left through **Now Playing → Up Next → Volume → Search → Connection**. Swipe right to return one page. The dots show your position. Back returns to Now Playing from any other screen.
+
+## Incoming calls
+
+Keep WristTune connected to the bonded iPhone. When iOS shares an incoming call, the watch gives two short pulses every few seconds if vibration is available. The Pit Radio face replaces the current page while WristTune is visible and the display is on. It also shows a call already ringing when you open WristTune or reconnect. The app never wakes the screen or launches itself in the background.
+
+Tap **Answer** or **Decline** to send the corresponding action to the iPhone. Each button appears only when iOS offers that action. Call audio stays on the iPhone or its selected output, such as AirPods. WristTune closes the face immediately, so check the phone if the Bluetooth command fails. **Back** silences the watch and returns to the previous page without sending an action. When neither action is available, **Dismiss** does the same. Vibration also stops on either action, call removal, disconnection or service shutdown.
+
+**Privacy.** ANCS sends notification events across categories. WristTune ignores non-call events and requests only the title and subtitle of incoming calls. It uses the title as caller text with the subtitle as a fallback. Missing details show as **Unknown caller**. Caller names, numbers and notification text stay in memory and are never saved to preferences or written to diagnostics.
 
 ## Using the five screens
 
@@ -110,6 +119,7 @@ Wear OS (central, GATT client)                      iPhone (peripheral, GATT ser
     | discovery, bond, selected address, retry timer
  GattSession + GattQueue   <------ BLE ------>   iOS AMS <--> active media app
     | commands, entity updates, attribute reads
+    +-- AncsClient         <------ BLE ------>   iOS ANCS (incoming calls)
     +-- CompanionClient    <------ BLE ------>   Peripheral.swift
           Frames.kt                              Frames.swift
                                                       |
@@ -123,6 +133,10 @@ Wear OS (central, GATT client)                      iPhone (peripheral, GATT ser
 - Android may recreate a running foreground service after process death (`START_STICKY`). A restart with no intent requires a saved request to stay connected, a valid phone address and radio permissions. It can resume an existing bond or wait for pairing in progress. Only an explicit connection request can initiate pairing. Disconnect, Forget and terminal errors clear the restart request.
 - GATT is Bluetooth's service/characteristic model. Think of a characteristic as an addressable value with read, write or push semantics. The watch discovers services, enables local notification routing and writes each remote Client Characteristic Configuration Descriptor (CCCD). It repeats setup on reconnect and watches for service changes. The same main Handler serializes UI state and GATT callbacks. The queue checks session, operation type and target before advancing. A connection attempt times out after 35 seconds. A 15-second operation timeout discards the session to avoid treating a late reply as a new one.
 - [Protocol](app/src/main/java/dev/wristtune/protocol) contains Android-independent parsers and framing. The watch stores the selected phone's name and address in private preferences. The phone stores one approved central identifier. Search handles, fragments, music metadata and diagnostics are in memory. No watch network permission, analytics SDK or developer token exchange is needed.
+
+## Incoming call protocol
+
+[Ancs.kt](app/src/main/java/dev/wristtune/protocol/Ancs.kt) follows Apple's [ANCS specification](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html) and [flag and action tables](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Appendix/Appendix.html). Each connection subscribes to Data Source before Notification Source when available. Category 1 includes incoming calls replayed with PreExisting (`0x04`). Positive (`0x08`) enables Answer and negative (`0x10`) enables Decline. One attribute request at a time reads up to 64 title bytes and 48 subtitle bytes. Including headers, the complete response fits in 123 bytes. Missing ANCS leaves music features available.
 
 ## Apple Media Service wire format
 

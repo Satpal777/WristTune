@@ -21,6 +21,75 @@ private fun amsWireFormat() {
     }
 }
 
+private fun ancsWireFormat() {
+    val uid = 0xfedcba98.toInt()
+    val bytes = byteArrayOf(0, 4, 1, 1, -104, -70, -36, -2)
+    val replay = checkNotNull(Ancs.callEvent(bytes))
+    check(replay.id == Ancs.ADDED && replay.uid == uid)
+    val call = IncomingCall(uid)
+    call.flags = replay.flags
+    check(!call.allows(Ancs.Action.ANSWER) && !call.allows(Ancs.Action.DECLINE))
+    bytes[0] = 1
+    for (flags in listOf(8, 16, 31)) {
+        bytes[1] = flags.toByte()
+        val update = checkNotNull(Ancs.callEvent(bytes))
+        check(update.id == Ancs.MODIFIED)
+        call.flags = update.flags
+        check(call.allows(Ancs.Action.ANSWER) == (flags != 16))
+        check(call.allows(Ancs.Action.DECLINE) == (flags != 8))
+    }
+    bytes[0] = 2
+    check(Ancs.callEvent(bytes)?.id == Ancs.REMOVED)
+    for (size in 0..7) check(Ancs.callEvent(bytes.copyOf(size)) == null)
+    check(Ancs.callEvent(bytes.copyOf(9)) == null)
+    bytes[0] = 3
+    check(Ancs.callEvent(bytes) == null)
+    bytes[0] = 0
+    bytes[2] = 2
+    check(Ancs.callEvent(bytes) == null)
+    check(Ancs.attributes(uid).contentEquals(byteArrayOf(0, -104, -70, -36, -2, 1, 64, 0, 2, 48, 0)))
+    check(Ancs.action(uid, Ancs.Action.ANSWER).contentEquals(byteArrayOf(2, -104, -70, -36, -2, 0)))
+    check(Ancs.action(uid, Ancs.Action.DECLINE).contentEquals(byteArrayOf(2, -104, -70, -36, -2, 1)))
+}
+
+private fun ancsFragments() {
+    val decoder = Ancs.Decoder(1)
+    val head = byteArrayOf(0, 1, 0, 0, 0, 1)
+    val title = "A夢🎧".encodeToByteArray()
+    val packet = head + byteArrayOf(8, 0) + title + byteArrayOf(2, 2, 0, 65, 66)
+    for (i in 1 until packet.size) {
+        check(decoder.accept(packet.copyOf(i)) == null)
+        check(decoder.accept(packet.copyOfRange(i, packet.size)) == "A夢🎧")
+    }
+    check(packet.asList().mapNotNull { decoder.accept(byteArrayOf(it)) } == listOf("A夢🎧"))
+    check(decoder.accept(head + byteArrayOf(0, 0, 2, 3, 0, 65, 10, 66)) == "A B")
+    check(decoder.accept(head + byteArrayOf(0, 0, 2, 0, 0)) == "")
+    val max = head + byteArrayOf(64, 0) + ByteArray(64) { 65 } + byteArrayOf(2, 48, 0) + ByteArray(48)
+    check(decoder.accept(max) == "A".repeat(64))
+    for (bad in listOf(
+        packet.clone().also { it[0] = 1 }, packet.clone().also { it[1] = 2 },
+        packet.clone().also { it[5] = 2 }, packet.clone().also { it[16] = 1 },
+        head + byteArrayOf(65, 0), head + byteArrayOf(0, -128),
+        head + byteArrayOf(0, 0, 2, 49, 0), packet + byteArrayOf(1),
+        head + byteArrayOf(1, 0, -1, 2, 0, 0), ByteArray(513)
+    )) {
+        check(decoder.accept(bad) == null)
+        check(decoder.accept(packet) == "A夢🎧")
+    }
+    check(decoder.accept(head) == null)
+    check(decoder.accept(ByteArray(507)) == null)
+    check(decoder.accept(packet) == "A夢🎧")
+}
+
+private fun initials() {
+    check(callerInitials("Alex Morgan") == "AM")
+    check(callerInitials("  álvaro  de la Cruz ") == "ÁC")
+    check(callerInitials("李") == "李")
+    check(callerInitials("🎧 Björk") == "B")
+    check(callerInitials("+1 (212) 555-0123") == "")
+    check(callerInitials("") == "")
+}
+
 private fun playback() {
     check(Playback.parse("1,1.25,12.5", 500) == Playback(1, 1.25, 12.5, 500))
     listOf("", "1,1", "1,1,1,2", "4,1,1", "x,1,2", "0,NaN,2", "2,-2,Infinity", "1,1,-2")
@@ -140,7 +209,8 @@ private fun inputLimits() {
 }
 
 fun main() {
-    listOf(::amsWireFormat, ::playback, ::elapsed, ::updates, ::snapshots, ::commands, ::frames, ::inputLimits).forEach {
+    listOf(::amsWireFormat, ::ancsWireFormat, ::ancsFragments, ::initials, ::playback, ::elapsed,
+        ::updates, ::snapshots, ::commands, ::frames, ::inputLimits).forEach {
         it()
         println("PASS ${it.name}")
     }

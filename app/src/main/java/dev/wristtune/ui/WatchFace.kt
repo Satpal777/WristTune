@@ -17,7 +17,8 @@ import kotlin.math.roundToInt
 
 /** Scale a 454-unit layout while retaining platform button focus, ripples and accessibility. */
 abstract class WatchFace(context: Context) : FrameLayout(context) {
-    private var diameter = 0
+    protected var diameter = 0
+        private set
 
     protected abstract fun arrange()
 
@@ -61,8 +62,8 @@ abstract class WatchFace(context: Context) : FrameLayout(context) {
         params.gravity = Gravity.TOP or Gravity.LEFT
     }
 
-    protected fun TextView.place(y: Int, w: Int, h: Int, font: Int) {
-        box(227, y, w, h)
+    protected fun TextView.place(y: Int, w: Int, h: Int, font: Int, x: Int = 227) {
+        box(x, y, w, h)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, px(font).toFloat())
     }
 

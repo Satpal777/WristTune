@@ -20,6 +20,8 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
     private var connected = false
     private var remote: Characteristic? = null
     private var attribute: Characteristic? = null
+    var calls: AncsClient? = null
+        private set
     private val latest = mutableMapOf<Pair<Int, Int>, Update>()
     private val connectTimeout = Runnable { lost("Connection timed out") }
     private val playback get() = owner.music
@@ -40,6 +42,8 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
         owner.handler.removeCallbacks(connectTimeout)
         val old = link ?: return
         link = null
+        calls?.close()
+        calls = null
         ops.close()
         try {
             old.disconnect()
@@ -94,16 +98,18 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
     }
 
     private fun configure(gatt: BluetoothGatt) {
-        // iOS can publish or withdraw AMS and the app service independently.
+        // iOS can publish or withdraw each service independently.
         val ams = gatt.getService(Ams.SERVICE)
+        val ancs = gatt.getService(Ancs.SERVICE)
+        val source = ancs?.getCharacteristic(Ancs.NOTIFICATION_SOURCE)
         val extra = gatt.getService(Frames.SERVICE)
         val request = extra?.getCharacteristic(Frames.REQUEST)
         val response = extra?.getCharacteristic(Frames.RESPONSE)
         val updates = ams?.getCharacteristic(Ams.UPDATE)
         remote = ams?.getCharacteristic(Ams.COMMAND)
         attribute = ams?.getCharacteristic(Ams.ATTRIBUTE)
-        if (remote == null && updates == null && (request == null || response == null)) {
-            lost("No AMS or Companion. Check iPhone pairing.")
+        if (remote == null && updates == null && source == null && (request == null || response == null)) {
+            lost("No supported service. Check iPhone pairing.")
             return
         }
         owner.status("Subscribing…")
@@ -142,9 +148,19 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
                         writeNext()
                     }
                     if (updates == null && remote == null) owner.ready(false, "Companion only")
-                } else if (updates == null && remote == null) lost("Companion setup failed")
+                } else if (updates == null && remote == null && source == null) lost("Companion setup failed")
             }
         } else owner.log("Companion unavailable")
+        if (source != null) {
+            calls = AncsClient(owner, ops, ancs)
+            calls?.subscribe(source) { ok ->
+                if (!ok) {
+                    calls?.close()
+                    calls = null
+                    if (!owner.connected) lost("Call subscription failed")
+                } else if (!owner.connected) owner.ready(false, "Calls only")
+            }
+        }
     }
 
     fun send(command: Command) {
@@ -206,9 +222,13 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
 
     override fun onCharacteristicChanged(gatt: BluetoothGatt, c: Characteristic, value: ByteArray) =
         callback(gatt) {
-            // The frame decoder must discard the partial reply on an invalid length.
-            if (c.uuid == Frames.RESPONSE) owner.client.receive(value)
-            else if (value.size <= 512) notification(c, value)
+            // Fragment decoders must discard partial replies on invalid lengths.
+            when (c.uuid) {
+                Frames.RESPONSE -> owner.client.receive(value)
+                Ancs.NOTIFICATION_SOURCE -> calls?.event(value)
+                Ancs.DATA_SOURCE -> calls?.data(value)
+                else -> if (value.size <= 512) notification(c, value)
+            }
         }
 
     override fun onCharacteristicChanged(gatt: BluetoothGatt, c: Characteristic) =

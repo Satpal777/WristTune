@@ -6,10 +6,13 @@ import android.annotation.SuppressLint
 import android.app.*
 import android.bluetooth.*
 import android.content.*
+import android.media.AudioAttributes
 import android.os.*
 import android.text.format.DateFormat
 import dev.wristtune.R
+import dev.wristtune.protocol.Ancs
 import dev.wristtune.protocol.Command
+import dev.wristtune.protocol.IncomingCall
 import dev.wristtune.protocol.NowPlaying
 import dev.wristtune.ui.MainActivity
 import java.util.concurrent.Executors
@@ -39,6 +42,13 @@ class WatchService : Service() {
     val discovery by lazy { Discovery(adapter, handler, worker, ::changed, ::log) }
     val client = CompanionClient(handler, worker, ::changed)
     var observer: (() -> Unit)? = null
+    private var ringing: Vibrator? = null
+    internal var incomingCall: IncomingCall? = null
+        set(value) {
+            if ((field == null) != (value == null)) ring(value != null)
+            field = value
+            changed()
+        }
     var music = NowPlaying()
         private set
     val address get() = prefs.getString("address", null)
@@ -242,6 +252,32 @@ class WatchService : Service() {
 
     fun send(command: Command) {
         if (controls && music.supported?.contains(command) != false) session?.send(command)
+    }
+
+    internal fun respond(call: IncomingCall, action: Ancs.Action?) {
+        session?.calls?.respond(call, action)
+    }
+
+    private fun ring(start: Boolean) {
+        try {
+            if (!start) {
+                val vibrator = ringing
+                ringing = null
+                vibrator?.cancel()
+                return
+            }
+            val vibrator = if (Build.VERSION.SDK_INT >= 31)
+                getSystemService(VibratorManager::class.java)?.defaultVibrator
+            else getSystemService(Vibrator::class.java)
+            if (vibrator?.hasVibrator() != true) return
+            val effect = VibrationEffect.createWaveform(longArrayOf(0, 90, 130, 90, 2600),
+                intArrayOf(0, 90, 0, 90, 0), 0)
+            val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+            ringing = vibrator
+            vibrator.vibrate(effect, audio)
+        } catch (_: RuntimeException) {
+            // Haptics are optional and must never interrupt the Bluetooth session.
+        }
     }
 
     private fun clearSession() {
