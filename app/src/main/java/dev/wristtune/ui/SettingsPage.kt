@@ -1,6 +1,7 @@
 package dev.wristtune.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -9,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
+import android.widget.Toast
 import dev.wristtune.ble.*
 
 class SettingsPage(host: MainActivity, service: WatchService) : WatchPage(host, service, Screen.SETTINGS) {
@@ -25,8 +27,12 @@ class SettingsPage(host: MainActivity, service: WatchService) : WatchPage(host, 
     private val scanButton = body.action("Scan nearby", true) { host.toggleScan() }
     private val status = body.label(size = 13)
     private val settings = body.action("App settings") {
-        host.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            android.net.Uri.parse("package:${host.packageName}")))
+        try {
+            host.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:${host.packageName}")))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(host, "Open Settings and find WristTune under Apps.", Toast.LENGTH_LONG).show()
+        }
     }
     private val rescan = body.action("Scan nearby") { host.toggleScan() }
     private val devices = body.group()

@@ -61,7 +61,8 @@ abstract class WatchPage(
     private var startX = 0f
     private var startY = 0f
     private val fieldBounds = Rect()
-    private var deciding = false
+    protected var editor: EditText? = null
+    private var canPage = false
     private var paging = false
 
     init {
@@ -120,7 +121,7 @@ abstract class WatchPage(
             if (selected) canvas.drawLine(x - dx, y, x + dx, y, dots)
             else canvas.drawCircle(x, y, 3.5f * unit, dots)
         }
-        if (canScrollVertically(1)) {
+        if (column.bottom > scrollY + height - paddingBottom) {
             val top = if (player) 428f * unit else scrollY + height - 38f * unit
             dots.strokeWidth = 4f * unit
             dots.color = muted
@@ -128,6 +129,11 @@ abstract class WatchPage(
             canvas.drawLine(center, top + 6f * unit, center + 12f * unit, top, dots)
         }
     }
+
+    // Clipping hides scrolled rows under the indicators but doesn't disable their buttons.
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
+        super.onInterceptTouchEvent(event) || (event.actionMasked == MotionEvent.ACTION_DOWN &&
+            (event.y < paddingTop || event.y >= height - paddingBottom))
 
     // Cancel the pressed child once a horizontal swipe wins. Vertical drags and
     // typing keep the native ScrollView / EditText gesture handling.
@@ -137,28 +143,28 @@ abstract class WatchPage(
             MotionEvent.ACTION_DOWN -> {
                 startX = event.x
                 startY = event.y
-                val editor = host.currentFocus
-                deciding = !(editor is EditText && editor.getGlobalVisibleRect(fieldBounds)
+                val field = editor
+                canPage = !(field != null && field.isShown && field.getGlobalVisibleRect(fieldBounds)
                     && fieldBounds.contains(event.rawX.toInt(), event.rawY.toInt()))
                 paging = false
             }
-            MotionEvent.ACTION_POINTER_DOWN -> deciding = false
-            MotionEvent.ACTION_MOVE -> if (deciding) {
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> canPage = false
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (canPage && !paging) {
                 val dy = abs(event.y - startY)
-                if (maxOf(abs(dx), dy) > slop) {
-                    deciding = false
-                    paging = abs(dx) > dy * 2
-                    if (paging) {
-                        event.action = MotionEvent.ACTION_CANCEL
-                        super.dispatchTouchEvent(event)
-                        event.action = MotionEvent.ACTION_MOVE
-                    }
+                if (abs(dx) > slop && abs(dx) > dy * 2) {
+                    paging = true
+                    val cancel = MotionEvent.obtainNoHistory(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                } else if (dy > slop) {
+                    canPage = false
                 }
             }
-            MotionEvent.ACTION_UP -> if (paging && abs(dx) > width * 0.2f) {
-                val index = screen.ordinal + if (dx < 0) 1 else -1
-                Screen.entries.getOrNull(index)?.let(host::show)
-            }
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP && paging && canPage && abs(dx) > width * 0.2f) {
+            val index = screen.ordinal + if (dx < 0) 1 else -1
+            Screen.entries.getOrNull(index)?.let(host::show)
         }
         return paging || super.dispatchTouchEvent(event)
     }

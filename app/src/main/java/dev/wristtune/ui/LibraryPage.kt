@@ -43,6 +43,7 @@ class LibraryPage(host: MainActivity, service: WatchService, screen: Screen) : W
                     action == EditorInfo.IME_ACTION_SEARCH
                 }
             }
+            editor = query
             controls.put(query, gap = 2)
             val sources = controls.group(horizontal = true)
             sources.action("Catalog", true) { search(query, "catalog") }.textSize = 12f

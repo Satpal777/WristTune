@@ -119,11 +119,15 @@ private fun frames() {
 }
 
 private fun inputLimits() {
+    check(Ams.update(ByteArray(512)) != null)
     check(Ams.update(ByteArray(513)) == null)
     check("a".repeat(179).plus("🎧").displayText() == "a".repeat(179))
     check("A\nB\u202EC".displayText() == "A B C")
     val decoder = Frames.Decoder()
+    val split = Frames.encode("{}", 3)
+    check(decoder.accept(split.first()) == null)
     check(runCatching { decoder.accept(ByteArray(513)) }.isFailure)
+    check(runCatching { decoder.accept(split.last()) }.isFailure)
     val full = "a".repeat(Frames.MAX)
     val packets = Frames.encode(full, 512)
     check(packets.mapNotNull(decoder::accept) == listOf(full))

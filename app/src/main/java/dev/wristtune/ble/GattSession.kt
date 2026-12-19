@@ -156,7 +156,6 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
     private fun notification(c: Characteristic, value: ByteArray) {
         when (c.uuid) {
             CHANGED -> lost("Services changed")
-            Frames.RESPONSE -> owner.client.receive(value)
             Ams.COMMAND -> {
                 playback.supported = Ams.commands(value)
                 owner.log("Supported commands: ${playback.supported?.size}")
@@ -207,7 +206,9 @@ internal class GattSession(private val owner: WatchService) : BluetoothGattCallb
 
     override fun onCharacteristicChanged(gatt: BluetoothGatt, c: Characteristic, value: ByteArray) =
         callback(gatt) {
-            if (value.size <= 512) notification(c, value)
+            // The frame decoder must discard the partial reply on an invalid length.
+            if (c.uuid == Frames.RESPONSE) owner.client.receive(value)
+            else if (value.size <= 512) notification(c, value)
         }
 
     override fun onCharacteristicChanged(gatt: BluetoothGatt, c: Characteristic) =

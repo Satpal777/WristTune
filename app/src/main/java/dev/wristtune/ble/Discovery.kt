@@ -74,6 +74,13 @@ class Discovery(
         }
     }
 
+    fun bondRemoved(address: String) {
+        if (peers[address]?.bonded != true) return
+        peers.remove(address)
+        version++
+        changed()
+    }
+
     fun scan() {
         if (scanning) return
         peers.clear()

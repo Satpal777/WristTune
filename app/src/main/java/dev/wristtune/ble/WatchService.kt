@@ -78,20 +78,18 @@ class WatchService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED &&
-                intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_TURNING_OFF) {
-                discovery.stop()
-            }
-            if (!active) return
             when (intent.action) {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
-                    BluetoothAdapter.STATE_OFF -> waitForBluetooth()
-                    BluetoothAdapter.STATE_ON -> connectBonded()
+                    BluetoothAdapter.STATE_TURNING_OFF -> discovery.stop()
+                    BluetoothAdapter.STATE_OFF -> if (active) waitForBluetooth()
+                    BluetoothAdapter.STATE_ON -> if (active) connectBonded()
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
-                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                    if (device?.address != address) return
-                    when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)) {
+                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                    val bond = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)
+                    if (bond == BluetoothDevice.BOND_NONE) discovery.bondRemoved(device.address)
+                    if (!active || device.address != address) return
+                    when (bond) {
                         BluetoothDevice.BOND_BONDED -> {
                             discovery.bonded()
                             connectBonded()
