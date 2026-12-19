@@ -29,6 +29,7 @@ class WatchService : Service() {
     private var mayStartPairing = false
     private var retrySeconds = 2
     private var readyAt: Long? = null
+    val connected get() = readyAt != null
     private val reconnect = Runnable { connectBonded() }
     private val bondTimeout = Runnable { disconnect("Pairing timed out. Select the device to retry.") }
     private val eventLog = ArrayDeque<String>()

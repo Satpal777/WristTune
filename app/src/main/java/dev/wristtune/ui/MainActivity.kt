@@ -30,7 +30,7 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
         updateProgress()
     }
 
-    private fun updateProgress() {
+    fun updateProgress() {
         handler.removeCallbacks(ticker)
         if (service?.observer === refresh && (page as? PlayerPage)?.tick() == true) {
             handler.postDelayed(ticker, 1000)
