@@ -37,17 +37,17 @@ class SettingsPage(host: MainActivity, service: WatchService) : WatchPage(host, 
     private val rescan = body.action("Scan nearby") { host.toggleScan() }
     private val devices = body.group()
     private val player = body.link(Screen.PLAYER)
-    private val forget = body.action("Forget phone") { service.forget() }.apply { setTextColor(peach) }
+    private val forget = body.action("Forget phone") { service.forget() }.apply { setTextColor(red) }
     private val alerts = body.action("Allow alerts") { host.permissions() }
     private val rows = mutableMapOf<String, Button>()
     private var peerVersion = -1
     private var logVersion = -1
     private val log = body.run {
-        label("Diagnostics", 15, mint, true).setPadding(0, host.dp(10), 0, host.dp(5))
+        label("Diagnostics", 15, Color.WHITE, true).setPadding(0, host.dp(10), 0, host.dp(5))
         label(size = 11).apply {
             typeface = Typeface.MONOSPACE
             gravity = Gravity.START
-            background = surface(0xff10181b.toInt(), host.dp(12))
+            background = surface(matte, host.dp(12))
             val pad = host.dp(7)
             setPadding(pad, pad, pad, pad)
         }
@@ -63,7 +63,7 @@ class SettingsPage(host: MainActivity, service: WatchService) : WatchPage(host, 
             else -> "Disconnected"
         }
         indicator.caption("●  $state")
-        val color = if (service.connected) mint else if (service.active) peach else muted
+        val color = if (service.connected) Color.WHITE else if (service.active) red else muted
         if (indicator.currentTextColor != color) indicator.setTextColor(color)
         val summary = when {
             canUse -> listOfNotNull(service.name, service.status.takeUnless { it == state },
@@ -93,7 +93,7 @@ class SettingsPage(host: MainActivity, service: WatchService) : WatchPage(host, 
                 rows.clear()
                 devices.removeAllViews()
             }
-            if (devices.childCount == 0 && scan.peers.isNotEmpty()) devices.label("Tap to pair or connect", 13, peach)
+            if (devices.childCount == 0 && scan.peers.isNotEmpty()) devices.label("Tap to pair or connect", 13, Color.WHITE)
             for ((address, peer) in scan.peers) {
                 val button = rows.getOrPut(address) {
                     devices.action("") { scan.peers[address]?.let(service::start) }.apply {
@@ -109,7 +109,7 @@ class SettingsPage(host: MainActivity, service: WatchService) : WatchPage(host, 
                     peer.bonded -> "Bonded"
                     else -> "Nearby"
                 }
-                button.setTextColor(if (peer.companion) mint else Color.WHITE)
+                button.setTextColor(if (peer.companion) Color.WHITE else muted)
                 button.text = "${peer.label}\n$kind\n$address"
             }
         }

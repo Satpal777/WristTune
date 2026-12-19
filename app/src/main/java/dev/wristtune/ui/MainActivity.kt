@@ -23,11 +23,21 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private var resumed = false
     private val refresh = { refreshPage() }
+    private val minuteTick = Runnable { updateClock() }
     private val ticker = Runnable { updateProgress() }
 
     private fun refreshPage() {
         page?.refresh()
         updateProgress()
+    }
+
+    fun updateClock() {
+        handler.removeCallbacks(minuteTick)
+        val player = page as? PlayerPage ?: return
+        if (service?.observer !== refresh || !player.clockVisible) return
+        val now = System.currentTimeMillis()
+        player.showClock(now)
+        handler.postDelayed(minuteTick, 60_000L - now % 60_000L)
     }
 
     fun updateProgress() {
@@ -68,10 +78,12 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
         if (page?.service === link) {
             if (screen == Screen.SETTINGS && canUseRadio()) link.discovery.bonded()
             refreshPage()
+            updateClock()
         } else show(screen ?: if (link.active) Screen.PLAYER else Screen.SETTINGS)
     }
 
     private fun suspendUi() {
+        handler.removeCallbacks(minuteTick)
         handler.removeCallbacks(ticker)
         val link = service ?: return
         if (link.observer === refresh) {
@@ -113,11 +125,13 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
         val next = when (target) {
             Screen.SETTINGS -> SettingsPage(this, link)
             Screen.PLAYER -> PlayerPage(this, link)
+            Screen.VOLUME -> VolumePage(this, link)
             Screen.QUEUE, Screen.SEARCH -> LibraryPage(this, link, target)
         }
         page = next
         setContentView(next)
         refreshPage()
+        updateClock()
     }
 
     fun hideKeyboard() {
@@ -145,7 +159,7 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
 
     // A focused ScrollView may consume rotary events before Activity sees them.
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (screen == Screen.PLAYER && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+        if (screen?.hasFace == true && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
             && event.action == MotionEvent.ACTION_SCROLL) return onGenericMotionEvent(event)
         return super.dispatchGenericMotionEvent(event)
     }
@@ -154,7 +168,7 @@ class MainActivity : Activity(), ServiceConnection, DisplayManager.DisplayListen
         if (event.action == MotionEvent.ACTION_SCROLL && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
             val delta = -event.getAxisValue(MotionEvent.AXIS_SCROLL)
             if (delta == 0f) return false
-            if (screen == Screen.PLAYER && service?.controls == true) {
+            if (screen?.hasFace == true && service?.controls == true) {
                 if (event.eventTime - lastTurn >= 90) {
                     service?.send(if (delta > 0) Command.QUIETER else Command.LOUDER)
                     lastTurn = event.eventTime

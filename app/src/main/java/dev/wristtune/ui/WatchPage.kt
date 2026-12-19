@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -16,20 +17,49 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.*
 import android.widget.*
 import dev.wristtune.ble.WatchService
+import dev.wristtune.protocol.Command
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 enum class Screen(val title: String, val icon: Icon) {
-    PLAYER("Now Playing", Icon.PLAY), QUEUE("Up Next", Icon.LIST),
-    SEARCH("Search", Icon.SEARCH), SETTINGS("Connection", Icon.BLUETOOTH)
+    PLAYER("Now Playing", Icon.PLAY), QUEUE("Up next", Icon.LIST), VOLUME("Volume", Icon.VOLUME),
+    SEARCH("Search", Icon.SEARCH), SETTINGS("Connection", Icon.BLUETOOTH);
+
+    val hasFace get() = this == PLAYER || this == VOLUME
 }
 
-val mint = Color.rgb(99, 241, 203)
-val peach = Color.rgb(255, 185, 142)
-val muted = Color.rgb(173, 190, 191)
-val panel = Color.rgb(24, 35, 39)
-val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+val red = Color.rgb(255, 45, 32)
+val primaryRed = Color.rgb(229, 46, 36)
+val muted = Color.rgb(187, 189, 196)
+val panel = Color.rgb(36, 38, 42)
+val matte = Color.rgb(13, 14, 17)
+val italic: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+val headline: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
+
+class RacingBar(context: Context) : View(context) {
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = red }
+    private val stripes = Path().apply {
+        moveTo(0f, 6f)
+        lineTo(5f, 0f)
+        lineTo(77f, 0f)
+        lineTo(72f, 6f)
+        close()
+        moveTo(75f, 6f)
+        lineTo(80f, 0f)
+        lineTo(90f, 0f)
+        lineTo(85f, 6f)
+        close()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.save()
+        canvas.scale(width / 90f, height / 6f)
+        canvas.drawPath(stripes, ink)
+        canvas.restore()
+    }
+}
+
 fun Context.dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
 
 fun surface(color: Int, radius: Int) = GradientDrawable().apply {
@@ -70,13 +100,15 @@ abstract class WatchPage(
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
         addView(column, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        if (screen != Screen.PLAYER) {
-            body.label(screen.title, 19, Color.WHITE, true).apply {
-                setCompoundDrawablesWithIntrinsicBounds(Glyph(screen.icon, host.dp(21), mint), null, null, null)
-                compoundDrawablePadding = host.dp(5)
-                layoutParams.width = WRAP_CONTENT
-                setPadding(0, 0, 0, host.dp(6))
+        if (!screen.hasFace) {
+            body.label(screen.title, 21, Color.WHITE, true).apply {
+                textScaleX = 0.92f
+                includeFontPadding = false
+                isAccessibilityHeading = true
             }
+            body.addView(RacingBar(host), LinearLayout.LayoutParams(host.dp(45), host.dp(3)).apply {
+                setMargins(0, host.dp(2), 0, host.dp(10))
+            })
         }
     }
 
@@ -87,13 +119,13 @@ abstract class WatchPage(
         val height = MeasureSpec.getSize(heightMeasureSpec)
         val size = minOf(width, height)
         // A square of side 0.68D fits inside the circle, with room for rounding.
-        // Only the player face uses the whole diameter. Its details scroll below it.
+        // The two circular faces use the whole diameter. Player details scroll below.
         val inset = ceil(width * if (resources.configuration.isScreenRound) 0.16 else 0.06).toInt()
-        if (screen == Screen.PLAYER) {
+        if (screen.hasFace) {
             val face = column.getChildAt(0)
             face.layoutParams.width = size
             face.layoutParams.height = size
-            body.setPadding(inset, inset, inset, inset)
+            if (screen == Screen.PLAYER) body.setPadding(inset, inset, inset, inset)
         } else {
             // Keep the list usable when the keyboard reduces the viewport.
             val vertical = ceil(size * 0.16).toInt()
@@ -108,21 +140,21 @@ abstract class WatchPage(
         val size = minOf(width, height).toFloat()
         val unit = size / 454f
         val center = width / 2f
-        val player = screen == Screen.PLAYER
-        // The player indicators travel with the face. List indicators stay outside the viewport.
-        val y = if (player) 410f * unit else scrollY + 39f * unit
-        if (player && y + 32f * unit < scrollY) return
+        val face = screen.hasFace
+        // The face indicators travel with the face. List indicators stay outside the viewport.
+        val y = if (face) 428f * unit else scrollY + 39f * unit
+        if (face && y + 32f * unit < scrollY) return
         dots.strokeWidth = 7f * unit
         for (i in Screen.entries.indices) {
             val selected = i == screen.ordinal
-            val x = center + (i - 1.5f) * 21f * unit
-            dots.color = if (selected) mint else 0xff506165.toInt()
+            val x = center + (i - (Screen.entries.size - 1) / 2f) * 21f * unit
+            dots.color = if (selected) red else 0xff54565d.toInt()
             val dx = if (selected) 4f * unit else 0f
             if (selected) canvas.drawLine(x - dx, y, x + dx, y, dots)
             else canvas.drawCircle(x, y, 3.5f * unit, dots)
         }
-        if (column.bottom > scrollY + height - paddingBottom) {
-            val top = if (player) 428f * unit else scrollY + height - 38f * unit
+        if (!face && column.bottom > scrollY + height - paddingBottom) {
+            val top = scrollY + height - 38f * unit
             dots.strokeWidth = 4f * unit
             dots.color = muted
             canvas.drawLine(center - 12f * unit, top, center, top + 6f * unit, dots)
@@ -171,12 +203,15 @@ abstract class WatchPage(
 
     abstract fun refresh()
 
+    protected fun allowed(command: Command) =
+        service.controls && service.music.supported?.contains(command) != false
+
     protected fun LinearLayout.label(value: String = "", size: Int = 14, tint: Int = muted,
                                      bold: Boolean = false): TextView = TextView(host).also {
         it.text = value
         it.textSize = size.toFloat()
         it.setTextColor(tint)
-        if (bold) it.typeface = medium
+        if (bold) it.typeface = headline
         it.gravity = Gravity.CENTER
         it.setPadding(0, host.dp(2), 0, host.dp(2))
         put(it)
@@ -205,8 +240,9 @@ abstract class WatchPage(
             it.textSize = 14f
             it.minWidth = 0
             it.minHeight = host.dp(48)
-            it.setTextColor(if (primary) Color.BLACK else mint)
-            it.background = ripple(surface(if (primary) mint else panel, host.dp(26)))
+            it.typeface = headline
+            it.setTextColor(Color.WHITE)
+            it.background = ripple(surface(if (primary) primaryRed else panel, host.dp(26)))
             it.stateListAnimator = null
             it.setPadding(host.dp(3), host.dp(4), host.dp(3), host.dp(4))
             it.setOnClickListener { tap() }
@@ -220,7 +256,7 @@ abstract class WatchPage(
     }
 
     protected fun LinearLayout.link(target: Screen) = action(target.title) { host.show(target) }.apply {
-        setCompoundDrawablesWithIntrinsicBounds(Glyph(target.icon, host.dp(18), mint), null, null, null)
+        setCompoundDrawablesWithIntrinsicBounds(Glyph(target.icon, host.dp(18), red), null, null, null)
         setPadding(host.dp(12), host.dp(4), host.dp(12), host.dp(4))
         setTextColor(Color.WHITE)
     }

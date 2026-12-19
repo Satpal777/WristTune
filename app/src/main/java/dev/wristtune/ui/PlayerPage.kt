@@ -2,20 +2,18 @@ package dev.wristtune.ui
 
 import android.graphics.Color
 import android.os.SystemClock
+import android.text.format.DateFormat
 import android.widget.*
 import dev.wristtune.ble.WatchService
 import dev.wristtune.protocol.Command
-import kotlin.math.roundToInt
 
 class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, service, Screen.PLAYER) {
     private val face = PlayerFace(host)
     private var toggle = Command.TOGGLE
     private var lastElapsed = Long.MIN_VALUE
-    private var lastDuration = Long.MIN_VALUE
-    // Two Long minute counts with seconds and a separator fit in 49 characters.
-    private val clockChars = CharArray(49)
+    private val clockChars = CharArray(24)
     private val clockText = StringBuilder(clockChars.size)
-    private val queue = body.label(size = 15, tint = peach, bold = true)
+    private val queue = body.label(size = 15, tint = Color.WHITE, bold = true)
     private val modes = body.group(horizontal = true)
     private val shuffle = modes.modeButton(Icon.SHUFFLE, Command.SHUFFLE)
     private val repeat = modes.modeButton(Icon.REPEAT, Command.REPEAT)
@@ -28,27 +26,33 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
         Command.DISLIKE to ratings.action("Dislike") { service.send(Command.DISLIKE) }
     )
 
+    private val player = body.label(size = 13, tint = red, bold = true)
+    private val details = body.label(size = 15, tint = Color.WHITE, bold = true)
+    private val artist = body.label(size = 14).apply { typeface = italic }
+    private val album = body.label(size = 13)
+    private val length = body.label(size = 13)
+
     init {
         addFace(face)
         face.previous.setOnClickListener { service.send(Command.PREVIOUS) }
         face.play.setOnClickListener { service.send(toggle) }
         face.next.setOnClickListener { service.send(Command.NEXT) }
-        face.down.setOnClickListener { service.send(Command.QUIETER) }
-        face.up.setOnClickListener { service.send(Command.LOUDER) }
         body.link(Screen.QUEUE)
+        body.link(Screen.VOLUME)
         body.link(Screen.SEARCH)
         body.link(Screen.SETTINGS)
     }
 
-    private val player = body.label(size = 13, tint = mint, bold = true)
-    private val details = body.label(size = 15, tint = Color.WHITE)
-    private val artist = body.label(size = 14, tint = peach)
-    private val album = body.label(size = 13)
+    val clockVisible get() = face.height == 0 || scrollY < face.clock.bottom
+
+    fun showClock(now: Long) {
+        face.clock.text = DateFormat.format("HH:mm", now)
+    }
 
     private fun LinearLayout.modeButton(icon: Icon, command: Command) =
         action("") { service.send(command) }.apply {
             textSize = 12f
-            setCompoundDrawablesWithIntrinsicBounds(null, Glyph(icon, host.dp(20), mint), null, null)
+            setCompoundDrawablesWithIntrinsicBounds(null, Glyph(icon, host.dp(20), red), null, null)
         }
 
     private fun Button.mode(name: String, value: Int?) {
@@ -62,8 +66,8 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
         if (text == label) return
         text = label
         val on = value != null && value != 0
-        setTextColor(if (on) mint else muted)
-        background = ripple(surface(if (on) 0xff123c33.toInt() else panel, host.dp(18)))
+        setTextColor(if (on) Color.WHITE else muted)
+        background = ripple(surface(if (on) 0xff521712.toInt() else panel, host.dp(18)))
     }
 
     override fun refresh() {
@@ -77,28 +81,24 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
             3 -> "Fast forward"
             else -> service.status
         }
-        face.state.caption(when (music.playback?.state) {
-            0 -> "PAUSED"
-            1 -> "PLAYING"
-            2 -> "REWIND"
-            3 -> "FAST FWD"
-            else -> if (service.active) "WRISTTUNE" else "OFFLINE"
-        })
         face.title.caption(music.title.ifBlank { if (service.active) "Now Playing" else "WristTune" })
         face.artist.caption(when {
-            !service.active -> "Select an iPhone"
+            !service.active -> "Swipe up for Connection"
             music.artist.isBlank() && music.playback == null -> current
             else -> music.artist
         })
-        face.album.caption(if (service.active) music.album else "Swipe up for Connection")
         player.caption(if (music.player.isBlank()) current else "${music.player} · $current")
         details.caption(music.title)
         artist.caption(music.artist)
         album.caption(music.album)
+        length.caption(music.duration?.let {
+            clockText.setLength(0)
+            stamp(it.toLong())
+            "Duration · $clockText"
+        } ?: "")
         queue.caption(music.count?.let { count ->
             music.index?.takeIf { it < count }?.let { "${it + 1} of $count" } ?: "$count in queue"
         } ?: "Queue unknown")
-        fun allowed(command: Command) = service.controls && supported?.contains(command) != false
         toggle = when {
             allowed(Command.TOGGLE) -> Command.TOGGLE
             active -> Command.PAUSE
@@ -108,9 +108,6 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
         face.play.enabled(allowed(toggle))
         face.next.enabled(allowed(Command.NEXT))
         face.previous.enabled(allowed(Command.PREVIOUS))
-        face.volume.caption(music.volume?.let { "${(it * 100).roundToInt()}%" } ?: "—")
-        face.down.enabled(allowed(Command.QUIETER))
-        face.up.enabled(allowed(Command.LOUDER))
         shuffle.mode("Shuffle", music.shuffle)
         repeat.mode("Repeat", music.repeat)
         shuffle.enabled(allowed(Command.SHUFFLE))
@@ -121,7 +118,7 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
         }
     }
 
-    // Only the clock and ring change between AMS events.
+    // Keep the playback ticker independent of the wall clock.
     fun tick(): Boolean {
         if (face.height > 0 && scrollY >= face.bottom) return false
         val duration = service.music.duration
@@ -129,14 +126,10 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
         val elapsed = playback?.elapsed(SystemClock.elapsedRealtime(), duration) ?: -1.0
         face.progress(if (elapsed >= 0 && duration != null) (elapsed / duration).toFloat() else 0f)
         val seconds = elapsed.toLong()
-        val total = duration?.toLong() ?: -1L
-        if (lastElapsed != seconds || lastDuration != total) {
+        if (lastElapsed != seconds) {
             lastElapsed = seconds
-            lastDuration = total
             clockText.setLength(0)
             stamp(seconds)
-            clockText.append(if (seconds >= 6000 || total >= 6000) "/" else " / ")
-            stamp(total)
             clockText.getChars(0, clockText.length, clockChars, 0)
             face.time.setText(clockChars, 0, clockText.length)
         }
@@ -145,6 +138,7 @@ class PlayerPage(host: MainActivity, service: WatchService) : WatchPage(host, se
 
     override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
         super.onScrollChanged(x, y, oldX, oldY)
+        if ((y < face.clock.bottom) != (oldY < face.clock.bottom)) host.updateClock()
         if ((y < face.bottom) != (oldY < face.bottom)) host.updateProgress()
     }
 
