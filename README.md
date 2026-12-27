@@ -4,6 +4,16 @@ WristTune is a Wear OS remote for iPhone music and incoming calls. The watch app
 
 AMS does not send cover art. The red-and-white racing curb on Now Playing is a procedural Canvas graphic drawn on the watch. WristTune bundles no raster images or fonts and never looks up artwork online. Catalog searches go over BLE to the optional iPhone companion, which handles Apple Music access.
 
+## Screenshots
+
+Captured from the real app running on the Wear OS emulator (large round, 454 × 454), with no iPhone connected.
+
+<p align="center">
+  <img src="docs/screenshots/now-playing.png" width="220" alt="Now Playing screen with the procedural racing-curb artwork and playback controls">
+  <img src="docs/screenshots/volume.png" width="220" alt="Volume screen with the tachometer ring and no reported level">
+  <img src="docs/screenshots/connection.png" width="220" alt="Connection screen showing Disconnected and Scan nearby">
+</p>
+
 **Hardware status** — Bonding, AMS availability, call controls and vibration, layout and rotary input on a physical watch, background survival, and the iPhone target still need hardware testing. This project does not provide Galaxy Wearable setup for iOS. [Samsung requires a compatible Android phone to set up a Watch4](https://www.samsung.com/us/support/answer/ANS10003455/). Start with an already provisioned watch. The BLE accessory connection below is separate from that setup.
 
 ## Capabilities and limits
