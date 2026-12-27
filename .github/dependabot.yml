@@ -4,6 +4,8 @@ updates:
     directories:
       - "/"
       - "/app"
+    assignees:
+      - "Satpal777"
     schedule:
       interval: "weekly"
       day: "sunday"
